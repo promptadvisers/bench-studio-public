@@ -3,8 +3,8 @@ import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { inspectTextOverflow } from "./pdf_preflight.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { chromeExecutable, inspectTextOverflow } from "./pdf_preflight.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const requestPath = resolve(process.argv[2] ?? "");
@@ -18,11 +18,11 @@ function stage(progress, message) {
 }
 
 function chromePrint(htmlPath, pdfPath) {
-  const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+  const chrome = chromeExecutable();
   return new Promise((resolvePromise, reject) => {
     const child = spawn(chrome, [
       "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
-      `--print-to-pdf=${pdfPath}`, `file://${htmlPath}`,
+      `--print-to-pdf=${pdfPath}`, pathToFileURL(htmlPath).href,
     ], { stdio: ["ignore", "pipe", "pipe"] });
     let stderr = "";
     child.stderr.on("data", (chunk) => { stderr += chunk; });

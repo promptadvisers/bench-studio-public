@@ -129,8 +129,11 @@ function projectSlug(value) {
 
 function publicProject(project) {
   if (!project) return null;
-  const entryName = project.entry_file?.split("/").at(-1);
-  const artifactName = project.artifact_file?.split("/").at(-1);
+  // Split on either separator: these are absolute paths from the project
+  // runner, which means backslashes on Windows. Splitting on "/" alone left
+  // the whole C:\... path in place and produced /projects/<id>/C:\...\index.html.
+  const entryName = project.entry_file?.split(/[\\/]/).at(-1);
+  const artifactName = project.artifact_file?.split(/[\\/]/).at(-1);
   const bundleUrl = project.kind === "website" && project.status === "complete"
     ? `/api/projects/${project.id}/bundle`
     : null;

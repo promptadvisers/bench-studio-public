@@ -25,7 +25,14 @@ export default defineConfig({
     video: "retain-on-failure",
   },
   webServer: {
-    command: `PORT=${apiPort} BENCH_API_PORT=${apiPort} BENCH_WEB_PORT=${webPort} npm run dev`,
+    // Pass ports via `env` rather than a POSIX `VAR=value` prefix, which is not
+    // valid syntax in the Windows shell Playwright spawns the command through.
+    command: "npm run dev",
+    env: {
+      PORT: String(apiPort),
+      BENCH_API_PORT: String(apiPort),
+      BENCH_WEB_PORT: String(webPort),
+    },
     url: `${baseURL}/api/health`,
     reuseExistingServer: process.env.BENCH_REUSE_SERVER !== "0",
     timeout: 30_000,

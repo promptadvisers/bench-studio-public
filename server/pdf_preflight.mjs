@@ -1,14 +1,42 @@
 import { readFile, unlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+export function chromeExecutable() {
+  if (process.env.BENCH_CHROME) return process.env.BENCH_CHROME;
+
+  let candidates;
+  if (process.platform === "darwin") {
+    candidates = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"];
+  } else if (process.platform === "win32") {
+    candidates = [
+      process.env.PROGRAMFILES && join(process.env.PROGRAMFILES, "Google", "Chrome", "Application", "chrome.exe"),
+      process.env["PROGRAMFILES(X86)"] && join(process.env["PROGRAMFILES(X86)"], "Google", "Chrome", "Application", "chrome.exe"),
+      process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe"),
+    ].filter(Boolean);
+  } else {
+    candidates = [
+      "/usr/bin/google-chrome",
+      "/usr/bin/google-chrome-stable",
+      "/usr/bin/chromium",
+      "/usr/bin/chromium-browser",
+    ];
+  }
+
+  const chrome = candidates.find((candidate) => existsSync(candidate));
+  if (chrome) return chrome;
+  throw new Error(`Chrome executable not found for platform "${process.platform}". Paths tried: ${candidates.length ? candidates.join(", ") : "none (Chrome environment variables are unset)"}. Install Chrome or set BENCH_CHROME to its executable path.`);
+}
 
 function chromeDump(htmlPath) {
-  const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+  const chrome = chromeExecutable();
   return new Promise((resolvePromise, reject) => {
     const child = spawn(chrome, [
       "--headless=new", "--disable-gpu", "--dump-dom",
       "--run-all-compositor-stages-before-draw", "--virtual-time-budget=750",
-      `file://${htmlPath}`,
+      pathToFileURL(htmlPath).href,
     ], { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
@@ -57,7 +85,7 @@ export async function inspectTextOverflow(htmlPath) {
   }
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${resolve(process.argv[1])}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const target = resolve(process.argv[2] ?? "");
   console.log(JSON.stringify(await inspectTextOverflow(target), null, 2));
 }

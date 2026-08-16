@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -116,5 +117,8 @@ try {
 } finally {
   child.kill("SIGTERM");
   backend.kill("SIGTERM");
-  rmSync(smokeData, { recursive: true, force: true });
+  // Windows keeps the SQLite file locked until both children have actually
+  // exited, so wait them out before removing the smoke data directory.
+  await Promise.all([once(child, "exit"), once(backend, "exit")]);
+  rmSync(smokeData, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
