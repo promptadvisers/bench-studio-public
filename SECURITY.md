@@ -5,7 +5,7 @@ Bench Studio Public is designed as a local, single-user application.
 ## Safe default deployment
 
 - Keep the API bound to loopback.
-- Store keys in `~/.env`, never in source files or Vite variables.
+- Store keys in `~/.env` or the gitignored project `.env`, never in source files or Vite variables.
 - Do not commit `data/`, `.env`, logs, reports, generated projects, or media.
 - Review generated website and document source before publishing it.
 - Keep Node.js, Chrome, and dependencies current.

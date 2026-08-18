@@ -58,7 +58,7 @@ portable layer that connects your ideas, tools, providers, files, and costs.
 - npm.
 - A [fal.ai](https://fal.ai/) API key for image and video generation.
 - Google Chrome for PDF printing and visual preflight.
-- Optional: a Google API key for prompt refinement.
+- Optional: a Google or OpenAI API key for prompt refinement.
 - Optional: a signed-in Codex installation for website and document builds.
 
 ### 1. Clone and install
@@ -71,16 +71,30 @@ npm install
 
 ### 2. Add server-side credentials
 
-Bench reads credentials from `~/.env`. Never put provider keys in Vite
-variables or commit them to the repository.
+Bench reads credentials from `~/.env`, then from the project `.env` for any
+keys that are still unset. Never put provider keys in Vite variables or commit
+them to the repository.
 
 ```dotenv
 FAL_KEY=<your-fal-key>
+
+# Prompt refinement provider: google | chatgpt
+REFINEMENT_AI=chatgpt
+
+# Google (used when REFINEMENT_AI=google)
 GOOGLE_API_KEY=<your-optional-google-key>
+GOOGLE_REFINEMENT_URL=https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent
+GOOGLE_REFINEMENT_MODEL=gemini-3-flash-preview
+
+# ChatGPT (used when REFINEMENT_AI=chatgpt)
+OPENAI_API_KEY=<your-optional-openai-key>
+OPENAI_REFINEMENT_URL=https://api.openai.com/v1/chat/completions
+OPENAI_REFINEMENT_MODEL=gpt-4o-mini
 ```
 
-`FAL_KEY` is required for media generation. Without `GOOGLE_API_KEY`, Bench
-still runs and submits your original prompt without refinement.
+`FAL_KEY` is required for media generation. Set `REFINEMENT_AI` to `google` or
+`chatgpt` and provide the matching API key. Without that key, Bench still runs
+and submits your original prompt without refinement.
 
 ### 3. Start the studio
 
@@ -223,8 +237,9 @@ breaking a paid workflow.
 4. Change or reject it before spending anything.
 5. Store the final submitted prompt with the result.
 
-If no Google key is configured, the original prompt passes through unchanged
-and the interface reports that refinement is disabled.
+If no refinement key is configured for the selected `REFINEMENT_AI` provider,
+the original prompt passes through unchanged and the interface reports that
+refinement is disabled.
 
 ## Cost transparency without marketing math
 
@@ -326,7 +341,8 @@ bench-studio-public/
 
 - The API binds to loopback by default. Do not expose it publicly without
   authentication and a deliberate threat model.
-- Secrets are read server-side from `~/.env` and are never returned to the UI.
+- Secrets are read server-side from `~/.env` (and the project `.env` if present)
+  and are never returned to the UI.
 - `.env*` is ignored except for the placeholder-only `.env.example`.
 - Local data, reports, generated builds, test output, and handoffs are ignored.
 - Generated media may still be retained by an external provider according to
