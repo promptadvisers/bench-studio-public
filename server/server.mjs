@@ -6,7 +6,7 @@
 //
 //   node server.mjs        (listens on :8787)
 //
-// Keys come from ~/.env. Nothing is ever sent to the browser.
+// Keys come from ~/.env (and the project .env if present). Nothing is ever sent to the browser.
 
 import express from "express";
 import multer from "multer";
@@ -38,24 +38,84 @@ const MCP_NODE = existsSync("/opt/homebrew/bin/node") ? "/opt/homebrew/bin/node"
 // ---------------------------------------------------------------- env
 
 function loadEnv() {
-  const p = join(homedir(), ".env");
-  if (!existsSync(p)) return;
-  for (const line of readFileSync(p, "utf8").split("\n")) {
-    const t = line.trim();
-    if (!t || t.startsWith("#") || !t.includes("=")) continue;
-    const i = t.indexOf("=");
-    const k = t.slice(0, i).trim();
-    const v = t.slice(i + 1).trim().replace(/^["']|["']$/g, "");
-    if (!process.env[k]) process.env[k] = v;
+  const files = [join(homedir(), ".env"), join(HERE, "..", ".env")];
+  for (const p of files) {
+    if (!existsSync(p)) continue;
+    for (const line of readFileSync(p, "utf8").split("\n")) {
+      const t = line.trim();
+      if (!t || t.startsWith("#") || !t.includes("=")) continue;
+      const i = t.indexOf("=");
+      const k = t.slice(0, i).trim();
+      const v = t.slice(i + 1).trim().replace(/^["']|["']$/g, "");
+      if (!process.env[k]) process.env[k] = v;
+    }
   }
 }
 loadEnv();
 
 const FAL_KEY = process.env.FAL_KEY;
+const REFINEMENT_AI = normalizeRefinementProvider(process.env.REFINEMENT_AI);
 const GOOGLE_API_KEY = process.env.GOOGLE_API_KEY;
+const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
+const GOOGLE_REFINEMENT_URL = process.env.GOOGLE_REFINEMENT_URL
+  || "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
+const GOOGLE_REFINEMENT_MODEL = process.env.GOOGLE_REFINEMENT_MODEL || "gemini-3-flash-preview";
+const OPENAI_REFINEMENT_URL = process.env.OPENAI_REFINEMENT_URL
+  || "https://api.openai.com/v1/chat/completions";
+const OPENAI_REFINEMENT_MODEL = process.env.OPENAI_REFINEMENT_MODEL || "gpt-4o-mini";
 if (!FAL_KEY) {
   console.error("No FAL_KEY in ~/.env. Add one from fal.ai/dashboard/keys and restart.");
   process.exit(1);
+}
+
+function normalizeRefinementProvider(value) {
+  const raw = String(value || "google").trim().toLowerCase();
+  if (raw === "chatgpt" || raw === "openai" || raw === "gpt") return "chatgpt";
+  if (raw === "google" || raw === "gemini") return "google";
+  return raw;
+}
+
+function isUsableSecret(value) {
+  const v = String(value || "").trim();
+  if (!v) return false;
+  if (v.includes("<") && v.includes(">")) return false;
+  return true;
+}
+
+function refinementConfig() {
+  if (REFINEMENT_AI === "google") {
+    return {
+      provider: "google",
+      key: isUsableSecret(GOOGLE_API_KEY) ? GOOGLE_API_KEY : "",
+      keyName: "GOOGLE_API_KEY",
+      url: GOOGLE_REFINEMENT_URL,
+      model: GOOGLE_REFINEMENT_MODEL,
+    };
+  }
+  if (REFINEMENT_AI === "chatgpt") {
+    return {
+      provider: "chatgpt",
+      key: isUsableSecret(OPENAI_API_KEY) ? OPENAI_API_KEY : "",
+      keyName: "OPENAI_API_KEY",
+      url: OPENAI_REFINEMENT_URL,
+      model: OPENAI_REFINEMENT_MODEL,
+    };
+  }
+  return {
+    provider: REFINEMENT_AI,
+    key: null,
+    keyName: "REFINEMENT_AI",
+    url: null,
+    model: null,
+    unknown: true,
+  };
+}
+
+function rewriterStatus() {
+  const cfg = refinementConfig();
+  if (cfg.unknown) return `disabled (unknown REFINEMENT_AI=${cfg.provider}; use google or chatgpt)`;
+  if (!cfg.key) return `disabled (no ${cfg.keyName} for the rewriter)`;
+  return `${cfg.model} (${cfg.provider})`;
 }
 
 mkdirSync(DATA, { recursive: true });
@@ -503,7 +563,11 @@ async function optimizePrompt({ idea, modelId, format, hasReference, refCount = 
   const profile = findProfile(modelId);
   const model = byId.get(modelId);
   if (!profile) return { prompt: idea, optimized: false, reason: "no profile for this model yet" };
-  if (!GOOGLE_API_KEY) return { prompt: idea, optimized: false, reason: "no GOOGLE_API_KEY for the rewriter" };
+  const rewriter = refinementConfig();
+  if (rewriter.unknown) {
+    return { prompt: idea, optimized: false, reason: `unknown REFINEMENT_AI=${rewriter.provider}; use google or chatgpt` };
+  }
+  if (!rewriter.key) return { prompt: idea, optimized: false, reason: `no ${rewriter.keyName} for the rewriter` };
 
   const formatBrief = format === "ugc"
     ? ugcBrief({ model, modelId, hasReference, refCount })
@@ -547,6 +611,24 @@ ${refRules ? `\n${refCount === 1 ? "EXACTLY ONE reference image is attached. Nev
 
 Return ONLY the rewritten prompt. No preamble, no quotes, no explanation, no markdown.`;
 
+  const rewritten = rewriter.provider === "chatgpt"
+    ? await rewriteWithChatGPT({ sys, idea, url: rewriter.url, key: rewriter.key, model: rewriter.model })
+    : await rewriteWithGoogle({ sys, idea, url: rewriter.url, key: rewriter.key, model: rewriter.model });
+  if (rewritten.error) return { prompt: idea, optimized: false, reason: rewritten.error };
+  return { prompt: rewritten.text, optimized: true, profile_used: profile.family ?? modelId };
+}
+
+function withApiKey(url, key) {
+  const parsed = new URL(url);
+  parsed.searchParams.set("key", key);
+  return parsed.toString();
+}
+
+function resolveModelUrl(url, model) {
+  return String(url).includes("{model}") ? String(url).replaceAll("{model}", model) : url;
+}
+
+async function rewriteWithGoogle({ sys, idea, url, key, model }) {
   const body = {
     contents: [{ role: "user", parts: [{ text: `Idea: ${idea}` }] }],
     systemInstruction: { parts: [{ text: sys }] },
@@ -560,19 +642,46 @@ Return ONLY the rewritten prompt. No preamble, no quotes, no explanation, no mar
     },
   };
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${GOOGLE_API_KEY}`;
-  const res = await fetch(url, {
+  const res = await fetch(withApiKey(resolveModelUrl(url, model), key), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    return { prompt: idea, optimized: false, reason: `rewriter HTTP ${res.status}` };
+    return { error: `rewriter HTTP ${res.status}` };
   }
   const j = await res.json();
   const text = j.candidates?.[0]?.content?.parts?.map((p) => p.text).join("").trim();
-  if (!text) return { prompt: idea, optimized: false, reason: "rewriter returned nothing" };
-  return { prompt: text, optimized: true, profile_used: profile.family ?? modelId };
+  if (!text) return { error: "rewriter returned nothing" };
+  return { text };
+}
+
+async function rewriteWithChatGPT({ sys, idea, url, key, model }) {
+  const body = {
+    model,
+    messages: [
+      { role: "system", content: sys },
+      { role: "user", content: `Idea: ${idea}` },
+    ],
+    temperature: 0.7,
+    max_tokens: 2048,
+  };
+
+  const res = await fetch(resolveModelUrl(url, model), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${key}`,
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    return { error: `rewriter HTTP ${res.status}` };
+  }
+  const j = await res.json();
+  const text = j.choices?.[0]?.message?.content?.trim();
+  if (!text) return { error: "rewriter returned nothing" };
+  return { text };
 }
 
 // The format presets. This is the Marketing-Studio layer, except you can read it.
@@ -859,7 +968,7 @@ app.get("/api/health", (_req, res) => {
     discovered_new_endpoints: CATALOG_SYNC?.new_endpoint_count ?? null,
     persistence: "sqlite",
     storage: store.storageSummary(),
-    rewriter: GOOGLE_API_KEY ? "gemini-3-flash-preview" : "disabled (no GOOGLE_API_KEY)",
+    rewriter: rewriterStatus(),
   });
 });
 
